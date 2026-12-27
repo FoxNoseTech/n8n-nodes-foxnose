@@ -15,7 +15,7 @@ export const recordOperations: INodeProperties[] = [
 			{
 				name: 'Create',
 				value: 'create',
-				description: 'Create a record and publish it',
+				description: 'Create a record from a JSON object',
 				action: 'Create a record',
 			},
 			{
@@ -40,7 +40,7 @@ export const recordOperations: INodeProperties[] = [
 			{
 				name: 'Update',
 				value: 'update',
-				description: 'Replace the content of a record and publish it',
+				description: 'Replace the content of a record',
 				action: 'Update a record',
 			},
 		],
