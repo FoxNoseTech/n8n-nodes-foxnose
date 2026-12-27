@@ -483,7 +483,15 @@ export function collectionsFromRouter(routes: RouterRoute[]): CollectionRoute[] 
 		}
 	}
 	return [...byPath.values()]
-		.map(({ writeMethodsListed: _listed, ...collection }) => collection)
+		.map(
+			(entry): CollectionRoute => ({
+				path: entry.path,
+				description: entry.description,
+				writeMethods: entry.writeMethods,
+				isFiles: entry.isFiles,
+				nested: entry.nested,
+			}),
+		)
 		.sort((a, b) => a.path.localeCompare(b.path));
 }
 
