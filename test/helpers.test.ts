@@ -202,8 +202,10 @@ describe('pagination and retry headers', () => {
 	it('reads the cursor from a next URL', () => {
 		expect(nextCursor('https://x.fxns.io/blog/articles?limit=50&next=abc%3D%3D')).toBe('abc==');
 		expect(nextCursor(null)).toBeUndefined();
-		expect(nextCursor('https://x.fxns.io/blog/articles?limit=50')).toBeUndefined();
-		expect(nextCursor('not a url')).toBeUndefined();
+		expect(nextCursor('')).toBeUndefined();
+		expect(() => nextCursor('https://x.fxns.io/blog/articles?limit=50')).toThrow(/page cursor/);
+		expect(() => nextCursor('not a url')).toThrow(/page cursor/);
+		expect(() => nextCursor(42)).toThrow(/page cursor/);
 	});
 
 	it('parses Retry-After in seconds and as a date', () => {
@@ -259,6 +261,20 @@ describe('mapFluxError', () => {
 });
 
 describe('collectionsFromRouter', () => {
+	it('trusts write_methods over write routes when the listing has it', () => {
+		const collections = collectionsFromRouter([
+			{ action: 'schema', path_template: '/notes/_schema', write_methods: [] },
+			{ action: 'create', path_template: '/notes/' },
+			{ action: 'schema', path_template: '/legacy/_schema' },
+			{ action: 'create', path_template: '/legacy/' },
+			{ action: 'update', path_template: '/legacy/{legacy_id}/' },
+		]);
+		expect(collections.map((c) => [c.path, c.writeMethods])).toEqual([
+			['legacy', ['create', 'update']],
+			['notes', []],
+		]);
+	});
+
 	it('lists collections with their write methods and files flag', () => {
 		const collections = collectionsFromRouter([
 			{ action: 'get_many', path_template: '/articles' },

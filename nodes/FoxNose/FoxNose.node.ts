@@ -233,6 +233,7 @@ export class FoxNose implements INodeType {
 					if (sort.length > 0) qs.sort = sort.join(',');
 					const path = buildRecordPath(connection.apiPrefix, collection);
 					let cursor: string | undefined;
+					const seenCursors = new Set<string>();
 					do {
 						const remaining = limit - output.length;
 						const response = await fluxRequest(this, {
@@ -248,6 +249,16 @@ export class FoxNose implements INodeType {
 						const results = (response.results ?? []) as IDataObject[];
 						output.push(...results.slice(0, Math.max(0, limit - output.length)));
 						cursor = results.length > 0 ? nextCursor(response.next) : undefined;
+						if (cursor !== undefined) {
+							if (seenCursors.has(cursor)) {
+								throw new NodeOperationError(
+									this.getNode(),
+									'FoxNose returned the same page cursor twice. Stopped listing to avoid an endless loop.',
+									{ itemIndex: i },
+								);
+							}
+							seenCursors.add(cursor);
+						}
 					} while (cursor !== undefined && output.length < limit);
 				} else if (resource === 'record' && (operation === 'create' || operation === 'update')) {
 					const data = parseJsonObject(

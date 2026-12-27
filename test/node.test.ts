@@ -1,4 +1,10 @@
-import type { IDataObject, IExecuteFunctions, IHttpRequestOptions } from 'n8n-workflow';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import type {
+	ICredentialDataDecryptedObject,
+	IDataObject,
+	IExecuteFunctions,
+	IHttpRequestOptions,
+} from 'n8n-workflow';
 import { NodeApiError, sleep } from 'n8n-workflow';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +13,7 @@ vi.mock('n8n-workflow', async (importOriginal) => {
 	return { ...original, sleep: vi.fn(async () => undefined) };
 });
 
+import { authenticateFluxRequest } from '../nodes/FoxNose/auth';
 import { FoxNose } from '../nodes/FoxNose/FoxNose.node';
 
 interface Reply {
@@ -15,26 +22,49 @@ interface Reply {
 	headers?: IDataObject;
 }
 
-function context(parameters: IDataObject, replies: Reply[], continueOnFail = false) {
+interface ContextExtras {
+	/** Credentials the node reads; Simple on a test host by default. */
+	credentials?: IDataObject;
+	/** Run the credential's authenticate on each request, as n8n does, and record the result. */
+	applyAuth?: boolean;
+	/** Number of input items; parameters may be a function of the item index. */
+	inputCount?: number;
+}
+
+function context(
+	parameters: IDataObject | ((itemIndex: number) => IDataObject),
+	replies: Reply[],
+	continueOnFail = false,
+	extras: ContextExtras = {},
+) {
 	const requests: IHttpRequestOptions[] = [];
+	const credentials = extras.credentials ?? {
+		baseUrl: 'https://env1.fxns.io/',
+		apiPrefix: '/blog/',
+		authentication: 'simple',
+		publicKey: 'P',
+		privateKey: 'S',
+	};
+	const paramsFor = (i: number) => (typeof parameters === 'function' ? parameters(i) : parameters);
 	const ctx = {
-		getInputData: () => [{ json: {} }],
+		getInputData: () => Array.from({ length: extras.inputCount ?? 1 }, () => ({ json: {} })),
 		getNode: () => ({ name: 'FoxNose', type: 'foxNose', typeVersion: 1, parameters: {} }),
-		getCredentials: async () => ({
-			baseUrl: 'https://env1.fxns.io/',
-			apiPrefix: '/blog/',
-			authentication: 'simple',
-			publicKey: 'P',
-			privateKey: 'S',
-		}),
-		getNodeParameter: (name: string, _i: number, fallback?: unknown) => {
-			if (name === 'collection') return parameters.collection;
-			return name in parameters ? parameters[name] : fallback;
+		getCredentials: async () => credentials,
+		getNodeParameter: (name: string, i: number, fallback?: unknown) => {
+			const values = paramsFor(i);
+			if (name === 'collection') return values.collection;
+			return name in values ? values[name] : fallback;
 		},
 		continueOnFail: () => continueOnFail,
 		helpers: {
 			httpRequestWithAuthentication: vi.fn(async (_name: string, options: IHttpRequestOptions) => {
-				requests.push(JSON.parse(JSON.stringify(options)));
+				const sent = extras.applyAuth
+					? await authenticateFluxRequest(credentials as ICredentialDataDecryptedObject, {
+							...options,
+							headers: { ...(options.headers ?? {}) },
+						})
+					: options;
+				requests.push(JSON.parse(JSON.stringify(sent)));
 				const reply = replies.shift();
 				if (!reply) throw new Error('unexpected request');
 				return { statusCode: reply.statusCode, headers: reply.headers ?? {}, body: reply.body };
@@ -336,5 +366,148 @@ describe('errors and Retry-After', () => {
 		);
 		const [items] = await node.execute.call(ctx);
 		expect(items[0].json.error).toBe('Record not found: Resource not found');
+	});
+});
+
+describe('Get Many pagination guards', () => {
+	it('stops with an error when the same cursor comes back twice', async () => {
+		const page = (next: string) => ({
+			statusCode: 200,
+			body: {
+				results: [{ _sys: { key: next } }],
+				next: `https://env1.fxns.io/blog/articles?next=${next}`,
+			},
+		});
+		const { ctx, requests } = context(
+			{ resource: 'record', operation: 'getAll', collection: 'articles', returnAll: true },
+			[page('C1'), page('C2'), page('C1')],
+		);
+		await expect(node.execute.call(ctx)).rejects.toThrow(/same page cursor twice/);
+		expect(requests).toHaveLength(3);
+	});
+
+	it('refuses a next link without a cursor instead of stopping early', async () => {
+		const { ctx } = context(
+			{ resource: 'record', operation: 'getAll', collection: 'articles', returnAll: true },
+			[
+				{
+					statusCode: 200,
+					body: {
+						results: [{ _sys: { key: 'a' } }],
+						next: 'https://env1.fxns.io/blog/articles?limit=100',
+					},
+				},
+			],
+		);
+		await expect(node.execute.call(ctx)).rejects.toThrow(/without a page cursor/);
+	});
+});
+
+describe('several input items', () => {
+	it('runs once per item and pairs each output with its item', async () => {
+		const { ctx, requests } = context(
+			(i) => ({ resource: 'record', operation: 'get', collection: 'articles', recordKey: `k${i}` }),
+			[
+				{ statusCode: 200, body: { _sys: { key: 'k0' } } },
+				{ statusCode: 200, body: { _sys: { key: 'k1' } } },
+			],
+			false,
+			{ inputCount: 2 },
+		);
+		const [items] = await node.execute.call(ctx);
+		expect(requests.map((request) => request.url)).toEqual([
+			'https://env1.fxns.io/blog/articles/k0',
+			'https://env1.fxns.io/blog/articles/k1',
+		]);
+		expect(items.map((item) => item.pairedItem)).toEqual([{ item: 0 }, { item: 1 }]);
+	});
+});
+
+describe('Secure authentication through the node', () => {
+	const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+	const credentials = {
+		baseUrl: 'https://env1.fxns.io',
+		apiPrefix: 'blog',
+		authentication: 'secure',
+		publicKey: 'PUB',
+		privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+	};
+
+	function expectSigned(request: IHttpRequestOptions) {
+		const headers = request.headers as Record<string, string>;
+		const [scheme, value] = headers.Authorization.split(' ');
+		expect(scheme).toBe('Secure');
+		const [pub, signature] = value.split(':');
+		expect(pub).toBe('PUB');
+		expect(typeof request.body).toBe('string');
+		const bodyHash = createHash('sha256')
+			.update(request.body as string)
+			.digest('hex');
+		const signed = `${new URL(request.url).pathname}|${bodyHash}|${headers.Date}`;
+		expect(verify('sha256', Buffer.from(signed), publicKey, Buffer.from(signature, 'base64'))).toBe(
+			true,
+		);
+	}
+
+	it('signs the exact bytes sent for create and update', async () => {
+		const create = context(
+			{
+				resource: 'record',
+				operation: 'create',
+				collection: 'tickets',
+				data: '{"subject":"Ünïcode ✓","n":1}',
+			},
+			[{ statusCode: 201, body: { resource_key: 'r1' } }],
+			false,
+			{ credentials, applyAuth: true },
+		);
+		await node.execute.call(create.ctx);
+		expectSigned(create.requests[0]);
+		expect(JSON.parse(create.requests[0].body as string)).toEqual({
+			data: { subject: 'Ünïcode ✓', n: 1 },
+		});
+
+		const update = context(
+			{
+				resource: 'record',
+				operation: 'update',
+				collection: 'tickets',
+				recordKey: 'r1',
+				data: '{"status":"closed"}',
+				revisionOptions: { expectedRevision: 'rev1' },
+			},
+			[{ statusCode: 200, body: { resource_key: 'r1' } }],
+			false,
+			{ credentials, applyAuth: true },
+		);
+		await node.execute.call(update.ctx);
+		expectSigned(update.requests[0]);
+		expect((update.requests[0].headers as Record<string, string>)['If-Match']).toBe('rev1');
+	});
+
+	it('signs every attempt of a retried search', async () => {
+		const { ctx, requests } = context(
+			{
+				resource: 'record',
+				operation: 'search',
+				collection: 'articles',
+				searchMode: 'text',
+				query: 'reset',
+				maxResults: 3,
+			},
+			[
+				{
+					statusCode: 429,
+					body: { message: 'Rate limit exceeded' },
+					headers: { 'retry-after': '1' },
+				},
+				{ statusCode: 200, body: { results: [] } },
+			],
+			false,
+			{ credentials, applyAuth: true },
+		);
+		await node.execute.call(ctx);
+		expect(requests).toHaveLength(2);
+		requests.forEach(expectSigned);
 	});
 });

@@ -52,8 +52,8 @@ A **File → Get** item looks like this:
 	"reasons": [],
 	"text": "Invoice 4821 total 561 EUR\nPaid on 14 March 2026",
 	"pages": [{ "page": 1, "text": "Invoice 4821 total 561 EUR\nPaid on 14 March 2026" }],
-	"redacted": false,
-	"unreliable": false,
+	"redacted": [],
+	"unreliable": [],
 	"tainted_paths": [],
 	"file": { "original_filename": "invoice.pdf", "mime_type": "application/pdf", "size": 48213 }
 }

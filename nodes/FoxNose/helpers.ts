@@ -253,15 +253,25 @@ export function clampLimit(limit: number): number {
 	return Math.min(Math.floor(limit), MAX_PAGE_SIZE);
 }
 
-/** The cursor in a `next` URL Flux returns, or `undefined` on the last page. */
+/**
+ * The cursor in a `next` URL Flux returns, or `undefined` on the last page
+ * (`next` is null or empty). A `next` value without a cursor is an error, so a
+ * listing is never cut short without notice.
+ */
 export function nextCursor(next: unknown): string | undefined {
-	if (typeof next !== 'string' || next === '') return undefined;
-	try {
-		const cursor = new URL(next).searchParams.get('next');
-		return cursor === null || cursor === '' ? undefined : cursor;
-	} catch {
-		return undefined;
+	if (next === null || next === undefined || next === '') return undefined;
+	let cursor: string | null = null;
+	if (typeof next === 'string') {
+		try {
+			cursor = new URL(next).searchParams.get('next');
+		} catch {
+			cursor = null;
+		}
 	}
+	if (cursor === null || cursor === '') {
+		throw new Error('FoxNose returned a next page link without a page cursor');
+	}
+	return cursor;
 }
 
 /** Seconds from a `Retry-After` header (delta-seconds or an HTTP date). */
@@ -430,7 +440,7 @@ export interface CollectionRoute {
 
 /** The collections a `/_router` listing names, keyed by collection path. */
 export function collectionsFromRouter(routes: RouterRoute[]): CollectionRoute[] {
-	const byPath = new Map<string, CollectionRoute>();
+	const byPath = new Map<string, CollectionRoute & { writeMethodsListed: boolean }>();
 	const pathOf = (template: string, suffix: RegExp) =>
 		template.replace(suffix, '').replace(/^\/+|\/+$/g, '');
 
@@ -443,7 +453,8 @@ export function collectionsFromRouter(routes: RouterRoute[]): CollectionRoute[] 
 			byPath.set(path, {
 				path,
 				description: typeof route.description === 'string' ? route.description : '',
-				writeMethods: Array.isArray(route.write_methods) ? route.write_methods : [],
+				writeMethods: Array.isArray(route.write_methods) ? [...route.write_methods] : [],
+				writeMethodsListed: Array.isArray(route.write_methods),
 				isFiles: existing?.isFiles ?? false,
 				nested: path.includes('{'),
 			});
@@ -460,12 +471,20 @@ export function collectionsFromRouter(routes: RouterRoute[]): CollectionRoute[] 
 		if (route.action === 'create' || route.action === 'update') {
 			const path = pathOf(template, route.action === 'update' ? /\/\{[^}]*\}\/?$/ : /\/$/);
 			const existing = byPath.get(path);
-			if (existing && !existing.writeMethods.includes(route.action)) {
+			// `write_methods` on the schema route is filtered to the calling key: when it
+			// is there, it is the answer. Write routes only fill in for a listing without it.
+			if (
+				existing &&
+				!existing.writeMethodsListed &&
+				!existing.writeMethods.includes(route.action)
+			) {
 				existing.writeMethods.push(route.action);
 			}
 		}
 	}
-	return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+	return [...byPath.values()]
+		.map(({ writeMethodsListed: _listed, ...collection }) => collection)
+		.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export interface FilePage {
