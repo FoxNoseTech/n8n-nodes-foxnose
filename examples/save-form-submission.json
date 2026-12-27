@@ -1,0 +1,92 @@
+{
+	"name": "FoxNose: save a form submission as a record",
+	"nodes": [
+		{
+			"parameters": {
+				"formTitle": "Contact support",
+				"formFields": {
+					"values": [
+						{
+							"fieldLabel": "Subject",
+							"requiredField": true
+						},
+						{
+							"fieldLabel": "Email",
+							"fieldType": "email",
+							"requiredField": true
+						},
+						{
+							"fieldLabel": "Message",
+							"fieldType": "textarea",
+							"requiredField": true
+						}
+					]
+				},
+				"options": {}
+			},
+			"name": "On form submission",
+			"type": "n8n-nodes-base.formTrigger",
+			"typeVersion": 2.2,
+			"position": [0, 0]
+		},
+		{
+			"parameters": {
+				"resource": "record",
+				"operation": "create",
+				"collection": {
+					"__rl": true,
+					"mode": "path",
+					"value": "tickets"
+				},
+				"data": "={{ JSON.stringify({ subject: $json.Subject, email: $json.Email, message: $json.Message, status: 'new' }) }}"
+			},
+			"name": "Create Ticket",
+			"type": "@foxnose/n8n-nodes-foxnose.foxNose",
+			"typeVersion": 1,
+			"position": [240, 0]
+		},
+		{
+			"parameters": {
+				"resource": "record",
+				"operation": "get",
+				"collection": {
+					"__rl": true,
+					"mode": "path",
+					"value": "tickets"
+				},
+				"recordKey": "={{ $json.resource_key }}"
+			},
+			"name": "Read Ticket",
+			"type": "@foxnose/n8n-nodes-foxnose.foxNose",
+			"typeVersion": 1,
+			"position": [480, 0]
+		}
+	],
+	"connections": {
+		"On form submission": {
+			"main": [
+				[
+					{
+						"node": "Create Ticket",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Create Ticket": {
+			"main": [
+				[
+					{
+						"node": "Read Ticket",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	}
+}

@@ -1,0 +1,62 @@
+{
+	"name": "@foxnose/n8n-nodes-foxnose",
+	"version": "0.1.0",
+	"description": "n8n node for FoxNose, a hosted database for AI agents with built-in scam checks: search, read and write records, and read uploaded files with their check verdict.",
+	"license": "MIT",
+	"homepage": "https://foxnose.net/docs/integrations/n8n",
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"foxnose",
+		"flux",
+		"vector search",
+		"ai agent"
+	],
+	"author": {
+		"name": "FoxNose",
+		"email": "support@foxnose.net",
+		"url": "https://foxnose.net"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/FoxNoseTech/n8n-nodes-foxnose.git"
+	},
+	"bugs": {
+		"url": "https://github.com/FoxNoseTech/n8n-nodes-foxnose/issues"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"test": "vitest run",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist",
+		"!dist/tsconfig.tsbuildinfo"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/FoxNoseFluxApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/FoxNose/FoxNose.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "^1.7.4",
+		"eslint": "9.32.0",
+		"prettier": "3.6.2",
+		"release-it": "^21.1.0",
+		"typescript": "5.9.2",
+		"vitest": "^5.1.2"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}

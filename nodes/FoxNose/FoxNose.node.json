@@ -1,0 +1,18 @@
+{
+	"node": "@foxnose/n8n-nodes-foxnose.foxNose",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Data & Storage", "Development"],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://foxnose.net/docs/integrations/n8n#credentials"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://foxnose.net/docs/integrations/n8n"
+			}
+		]
+	}
+}

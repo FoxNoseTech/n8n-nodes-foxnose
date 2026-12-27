@@ -1,0 +1,144 @@
+{
+	"name": "FoxNose: use a file's text only when its check is clean",
+	"nodes": [
+		{
+			"parameters": {},
+			"name": "When clicking 'Execute workflow'",
+			"type": "n8n-nodes-base.manualTrigger",
+			"typeVersion": 1,
+			"position": [0, 0]
+		},
+		{
+			"parameters": {
+				"resource": "file",
+				"operation": "get",
+				"collection": {
+					"__rl": true,
+					"mode": "path",
+					"value": "documents"
+				},
+				"recordKey": "REPLACE_WITH_FILE_KEY"
+			},
+			"name": "Get File",
+			"type": "@foxnose/n8n-nodes-foxnose.foxNose",
+			"typeVersion": 1,
+			"position": [240, 0]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"typeValidation": "strict"
+					},
+					"conditions": [
+						{
+							"id": "verdict-is-clean",
+							"leftValue": "={{ $json.verdict }}",
+							"rightValue": "clean",
+							"operator": {
+								"type": "string",
+								"operation": "equals"
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			},
+			"name": "Verdict Is Clean",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [480, 0]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "text",
+							"name": "text_for_model",
+							"value": "={{ $json.text }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"name": "Use Text",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [720, -100]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "key",
+							"name": "file_key",
+							"value": "={{ $json.key }}",
+							"type": "string"
+						},
+						{
+							"id": "reasons",
+							"name": "reasons",
+							"value": "={{ $json.reasons }}",
+							"type": "array"
+						}
+					]
+				},
+				"options": {}
+			},
+			"name": "Hold For Review",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [720, 100]
+		}
+	],
+	"connections": {
+		"When clicking 'Execute workflow'": {
+			"main": [
+				[
+					{
+						"node": "Get File",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Get File": {
+			"main": [
+				[
+					{
+						"node": "Verdict Is Clean",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Verdict Is Clean": {
+			"main": [
+				[
+					{
+						"node": "Use Text",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Hold For Review",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	}
+}
