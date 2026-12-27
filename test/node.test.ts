@@ -403,6 +403,52 @@ describe('Get Many pagination guards', () => {
 	});
 });
 
+describe('Get Many continuation', () => {
+	const params = {
+		resource: 'record',
+		operation: 'getAll',
+		collection: 'articles',
+		returnAll: true,
+	};
+
+	it('follows a next cursor after an empty page', async () => {
+		const { ctx, requests } = context(params, [
+			{
+				statusCode: 200,
+				body: { results: [], next: 'https://env1.fxns.io/blog/articles?next=C1' },
+			},
+			{ statusCode: 200, body: { results: [{ _sys: { key: 'a' } }], next: null } },
+		]);
+		const [items] = await node.execute.call(ctx);
+		expect(items).toHaveLength(1);
+		expect(requests[1].qs).toMatchObject({ next: 'C1' });
+	});
+
+	it('refuses a malformed next link on an empty page', async () => {
+		const { ctx } = context(params, [
+			{ statusCode: 200, body: { results: [], next: 'https://env1.fxns.io/blog/articles' } },
+		]);
+		await expect(node.execute.call(ctx)).rejects.toThrow(/without a page cursor/);
+	});
+
+	it('ignores the cursor once the limit is reached', async () => {
+		const page = (key: string) => ({
+			statusCode: 200,
+			body: {
+				results: [{ _sys: { key } }, { _sys: { key: `${key}2` } }],
+				next: 'https://env1.fxns.io/blog/articles?next=SAME',
+			},
+		});
+		const { ctx, requests } = context({ ...params, returnAll: false, limit: 4 }, [
+			page('a'),
+			page('b'),
+		]);
+		const [items] = await node.execute.call(ctx);
+		expect(items).toHaveLength(4);
+		expect(requests).toHaveLength(2);
+	});
+});
+
 describe('several input items', () => {
 	it('runs once per item and pairs each output with its item', async () => {
 		const { ctx, requests } = context(

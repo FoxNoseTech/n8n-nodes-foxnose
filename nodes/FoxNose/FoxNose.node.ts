@@ -248,7 +248,9 @@ export class FoxNose implements INodeType {
 						});
 						const results = (response.results ?? []) as IDataObject[];
 						output.push(...results.slice(0, Math.max(0, limit - output.length)));
-						cursor = results.length > 0 ? nextCursor(response.next) : undefined;
+						// Only `next` decides whether another page exists; once the limit is
+						// reached, the cursor is not needed.
+						cursor = output.length < limit ? nextCursor(response.next) : undefined;
 						if (cursor !== undefined) {
 							if (seenCursors.has(cursor)) {
 								throw new NodeOperationError(
