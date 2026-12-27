@@ -21,7 +21,7 @@ export class FoxNoseFluxApi implements ICredentialType {
 	properties: INodeProperties[] = [
 		{
 			displayName:
-				'Use a dedicated Flux API key for n8n, limited to the APIs and collections this workflow needs, and set a spend cap on it.',
+				'Use a dedicated Flux API key for n8n, limited to the APIs and collections this workflow needs. For unattended workflows, set the organization spend cap.',
 			name: 'notice',
 			type: 'notice',
 			default: '',

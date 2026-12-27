@@ -71,7 +71,7 @@ The node uses a **FoxNose Flux API** credential. You need a FoxNose account with
 
 1. Find your environment's key in the FoxNose dashboard. The Flux base URL is `https://<environment key>.fxns.io`, for example `https://7c9h4pwu.fxns.io`.
 2. Open the Flux API and copy its **prefix**, for example `support`.
-3. Create a Flux API key for n8n. Give its role only the collections and methods your workflows use, and set a spend cap on the environment if the workflow runs unattended. Copy the public and private key; the private key is shown once.
+3. Create a Flux API key for n8n. Give its role only the collections and methods your workflows use, and set your organization's [spend cap](https://foxnose.net/docs/billing#overage) if the workflow runs unattended. Copy the public and private key; the private key is shown once.
 4. In n8n, create a **FoxNose Flux API** credential and fill in:
    - **Flux Base URL** and **API Prefix** from steps 1 and 2.
    - **Authentication**: **Simple** (the default) takes the public and private key. **Secure (Signed Requests)** takes the same pair and signs each request instead of sending the private key. **Bearer Token** takes an `fxk_` token issued for the key through the [Management API](https://foxnose.net/docs/management-api/v1/flux-keys#bearer-token).
@@ -98,7 +98,7 @@ Records and files can contain text written by your users or by other agents. Tel
 
 ### Errors
 
-The node turns FoxNose errors into readable messages, for example "This collection does not accept this write on this API" for a write the API or key does not allow, or "FoxNose rejected the request" with the field that failed validation. When FoxNose answers `429` with a `Retry-After` of up to 30 seconds, the node waits and retries, up to two times; reads are also retried on `503`. A `502` on a write means the outcome is unknown: read the record before you retry. Turn on **Continue On Fail** to get the error as an item instead of stopping the workflow.
+The node turns FoxNose errors into readable messages, for example "This collection does not accept this write on this API" for a write the API or key does not allow, or "FoxNose rejected the request" with the field that failed validation. When FoxNose answers `429` with a `Retry-After` of up to 30 seconds, the node waits and retries, up to two times; reads are also retried on `503`. A `502` on a write means the outcome is unknown: read the record before you retry. With **On Error** set to **Continue**, a failed item becomes an output item with an `error` field and the workflow goes on.
 
 ### Writing data
 
