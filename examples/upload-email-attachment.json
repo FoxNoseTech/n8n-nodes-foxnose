@@ -1,0 +1,417 @@
+{
+	"name": "FoxNose: check an email attachment and use it only when it is clean",
+	"nodes": [
+		{
+			"parameters": {
+				"format": "resolved",
+				"options": {}
+			},
+			"name": "Email Received",
+			"type": "n8n-nodes-base.emailReadImap",
+			"typeVersion": 2,
+			"position": [0, 0]
+		},
+		{
+			"parameters": {
+				"resource": "file",
+				"operation": "upload",
+				"collection": {
+					"__rl": true,
+					"mode": "path",
+					"value": "mailboxes/mbx_support/attachments"
+				},
+				"binaryPropertyName": "attachment_0",
+				"uploadOptions": {
+					"waitSeconds": 30
+				}
+			},
+			"name": "Upload Attachment",
+			"type": "@foxnose/n8n-nodes-foxnose.foxNose",
+			"typeVersion": 1,
+			"position": [240, 0]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"typeValidation": "strict"
+					},
+					"conditions": [
+						{
+							"id": "still-processing",
+							"leftValue": "={{ $json.state }}",
+							"rightValue": "processing",
+							"operator": {
+								"type": "string",
+								"operation": "notEquals"
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			},
+			"name": "Checked",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [480, 0]
+		},
+		{
+			"parameters": {
+				"amount": 1,
+				"unit": "minutes"
+			},
+			"name": "Wait 1 Minute",
+			"type": "n8n-nodes-base.wait",
+			"typeVersion": 1.1,
+			"position": [960, 200],
+			"webhookId": "00000000-0000-4000-8000-000000000156"
+		},
+		{
+			"parameters": {
+				"resource": "file",
+				"operation": "getUploadStatus",
+				"collection": {
+					"__rl": true,
+					"mode": "path",
+					"value": "mailboxes/mbx_support/attachments"
+				},
+				"uploadId": "={{ $json.upload_id }}"
+			},
+			"name": "Get Upload Status",
+			"type": "@foxnose/n8n-nodes-foxnose.foxNose",
+			"typeVersion": 1,
+			"position": [1200, 200]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"typeValidation": "strict"
+					},
+					"conditions": [
+						{
+							"id": "fewer-than-30-checks",
+							"leftValue": "={{ $runIndex }}",
+							"rightValue": 30,
+							"operator": {
+								"type": "number",
+								"operation": "lt"
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			},
+			"name": "Keep Waiting",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [720, 200]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "upload_id",
+							"name": "upload_id",
+							"value": "={{ $json.upload_id }}",
+							"type": "string"
+						},
+						{
+							"id": "state",
+							"name": "state",
+							"value": "={{ $json.state }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"name": "Took Too Long",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [960, 400]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"typeValidation": "strict"
+					},
+					"conditions": [
+						{
+							"id": "is-ready",
+							"leftValue": "={{ $json.state }}",
+							"rightValue": "ready",
+							"operator": {
+								"type": "string",
+								"operation": "equals"
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			},
+			"name": "Ready",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [720, -100]
+		},
+		{
+			"parameters": {
+				"resource": "file",
+				"operation": "get",
+				"collection": {
+					"__rl": true,
+					"mode": "path",
+					"value": "mailboxes/mbx_support/attachments"
+				},
+				"recordKey": "={{ $json.record_key }}"
+			},
+			"name": "Get File",
+			"type": "@foxnose/n8n-nodes-foxnose.foxNose",
+			"typeVersion": 1,
+			"position": [960, -200]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"typeValidation": "strict"
+					},
+					"conditions": [
+						{
+							"id": "verdict-is-clean",
+							"leftValue": "={{ $json.verdict }}",
+							"rightValue": "clean",
+							"operator": {
+								"type": "string",
+								"operation": "equals"
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			},
+			"name": "Verdict Is Clean",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [1200, -200]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "text_for_model",
+							"name": "text_for_model",
+							"value": "={{ $json.text }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"name": "Use Text",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [1440, -300]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "file_key",
+							"name": "file_key",
+							"value": "={{ $json.key }}",
+							"type": "string"
+						},
+						{
+							"id": "reasons",
+							"name": "reasons",
+							"value": "={{ $json.reasons }}",
+							"type": "array"
+						}
+					]
+				},
+				"options": {}
+			},
+			"name": "Hold For Review",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [1440, -100]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "upload_id",
+							"name": "upload_id",
+							"value": "={{ $json.upload_id }}",
+							"type": "string"
+						},
+						{
+							"id": "state",
+							"name": "state",
+							"value": "={{ $json.state }}",
+							"type": "string"
+						},
+						{
+							"id": "public_reason",
+							"name": "public_reason",
+							"value": "={{ $json.public_reason }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"name": "Rejected Or In Review",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [960, 0]
+		}
+	],
+	"connections": {
+		"Email Received": {
+			"main": [
+				[
+					{
+						"node": "Upload Attachment",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Upload Attachment": {
+			"main": [
+				[
+					{
+						"node": "Checked",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Checked": {
+			"main": [
+				[
+					{
+						"node": "Ready",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Keep Waiting",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Wait 1 Minute": {
+			"main": [
+				[
+					{
+						"node": "Get Upload Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Get Upload Status": {
+			"main": [
+				[
+					{
+						"node": "Checked",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Ready": {
+			"main": [
+				[
+					{
+						"node": "Get File",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Rejected Or In Review",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Get File": {
+			"main": [
+				[
+					{
+						"node": "Verdict Is Clean",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Verdict Is Clean": {
+			"main": [
+				[
+					{
+						"node": "Use Text",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Hold For Review",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Keep Waiting": {
+			"main": [
+				[
+					{
+						"node": "Wait 1 Minute",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Took Too Long",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	}
+}

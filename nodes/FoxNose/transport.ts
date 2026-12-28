@@ -28,6 +28,10 @@ export interface FluxRequest {
 	body?: IDataObject;
 	headers?: IDataObject;
 	itemIndex?: number;
+	/** `false` sends the request once, without the waits for `Retry-After`. */
+	retry?: boolean;
+	/** Milliseconds before the request is abandoned. */
+	timeoutMs?: number;
 }
 
 export async function getConnection(context: Context) {
@@ -68,6 +72,7 @@ export async function fluxRequest(context: Context, request: FluxRequest): Promi
 		returnFullResponse: true,
 		ignoreHttpStatusErrors: true,
 	};
+	if (request.timeoutMs !== undefined) options.timeout = request.timeoutMs;
 	if (request.body !== undefined) {
 		options.body = request.body;
 		(options.headers as IDataObject)['Content-Type'] = 'application/json';
@@ -92,6 +97,7 @@ export async function fluxRequest(context: Context, request: FluxRequest): Promi
 		const retryable = status === 429 || (status === 503 && isRead);
 		if (
 			retryable &&
+			request.retry !== false &&
 			retryAfter !== undefined &&
 			retryAfter <= MAX_RETRY_WAIT_SECONDS &&
 			attempt < MAX_RETRIES

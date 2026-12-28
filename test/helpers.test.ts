@@ -288,20 +288,30 @@ describe('collectionsFromRouter', () => {
 			{ action: 'upload_status', path_template: '/invoices/_uploads/{upload_id}' },
 			{ action: 'schema', path_template: '/users/{users_id}/memories/_schema' },
 		]);
+		const flags = { canUpload: false, canLink: false };
 		expect(collections).toEqual([
 			{
 				path: 'articles',
 				description: 'Blog posts',
 				writeMethods: [],
 				isFiles: false,
+				...flags,
 				nested: false,
 			},
-			{ path: 'invoices', description: '', writeMethods: ['create'], isFiles: true, nested: false },
+			{
+				path: 'invoices',
+				description: '',
+				writeMethods: ['create'],
+				isFiles: true,
+				...flags,
+				nested: false,
+			},
 			{
 				path: 'tickets',
 				description: '',
 				writeMethods: ['create', 'update'],
 				isFiles: false,
+				...flags,
 				nested: false,
 			},
 			{
@@ -309,8 +319,35 @@ describe('collectionsFromRouter', () => {
 				description: '',
 				writeMethods: [],
 				isFiles: false,
+				...flags,
 				nested: true,
 			},
+		]);
+	});
+
+	it('marks the collections that take uploads and upload links', () => {
+		const collections = collectionsFromRouter([
+			{ action: 'schema', path_template: '/invoices/_schema', write_methods: ['create'] },
+			{ action: 'upload_signature', path_template: '/invoices/_upload-signature' },
+			{ action: 'upload_status', path_template: '/invoices/_uploads/{upload_id}' },
+			{
+				action: 'schema',
+				path_template: '/listings/{listings_id}/photos/_schema',
+				write_methods: ['create'],
+			},
+			{
+				action: 'upload_signature',
+				path_template: '/listings/{listings_id}/photos/_upload-signature',
+			},
+			{ action: 'upload_link', path_template: '/listings/{listings_id}/photos/_upload-link' },
+			{ action: 'schema', path_template: '/inbox/_schema', write_methods: ['create'] },
+			{ action: 'upload_signature', path_template: '/inbox/_upload-signature' },
+		]);
+		expect(collections.map((c) => [c.path, c.isFiles, c.canUpload, c.canLink])).toEqual([
+			// write-only: uploads, but File > Get cannot read it
+			['inbox', false, true, false],
+			['invoices', true, true, false],
+			['listings/{listings_id}/photos', false, true, true],
 		]);
 	});
 });

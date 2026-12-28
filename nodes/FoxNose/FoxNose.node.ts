@@ -10,7 +10,13 @@ import type {
 	INodeTypeDescription,
 	JsonObject,
 } from 'n8n-workflow';
-import { NodeApiError, NodeConnectionTypes, NodeOperationError, jsonParse } from 'n8n-workflow';
+import {
+	NodeApiError,
+	NodeConnectionTypes,
+	NodeOperationError,
+	jsonParse,
+	sleep,
+} from 'n8n-workflow';
 
 import { fileFields, fileOperations } from './descriptions/FileDescription';
 import { recordFields, recordOperations } from './descriptions/RecordDescription';
@@ -27,6 +33,19 @@ import {
 	splitList,
 } from './helpers';
 import { fluxRequest, getConnection } from './transport';
+import {
+	MAX_FILE_BYTES,
+	POLL_INTERVAL_SECONDS,
+	buildUploadBody,
+	hasState,
+	isSettled,
+	linkKinds,
+	readUploadGrant,
+	safeFileName,
+	uploadErrorText,
+	uploadedFileId,
+	waitSeconds,
+} from './uploads';
 
 function readQuery(options: IDataObject): IDataObject {
 	const qs: IDataObject = {};
@@ -89,6 +108,117 @@ async function listCollections(
 	return { results };
 }
 
+/** While waiting, the last status read starts this long before the deadline. */
+const LAST_READ_MS = 1000;
+/** How long the file upload may take before it is abandoned. */
+const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+
+/**
+ * Reads an upload's status. With `wait`, it reads again every 5 seconds while the
+ * upload is processing, until it settles or the time is up. Reads while waiting are
+ * not retried and are cut off at the deadline, none starts after it, and the last
+ * one starts a second before it, so a run waits at most `wait` seconds.
+ *
+ * `known` is the status known before the first read: an upload just sent is
+ * processing. With it, a read that fails returns that status instead of an error,
+ * so the upload id is never lost.
+ */
+async function readUploadStatus(
+	context: IExecuteFunctions,
+	path: string,
+	uploadId: string,
+	wait: number,
+	itemIndex: number,
+	known?: IDataObject,
+): Promise<IDataObject> {
+	const result = (status: IDataObject) => ({ upload_id: uploadId, ...status });
+	const missingState = () =>
+		new NodeApiError(
+			context.getNode(),
+			{ message: 'The upload status has no state' },
+			{ message: 'FoxNose returned an upload status without a state', itemIndex },
+		);
+	if (wait <= 0 && !known) {
+		const status = await fluxRequest(context, { method: 'GET', path, itemIndex });
+		if (!hasState(status)) throw missingState();
+		return result(status);
+	}
+	const deadline = Date.now() + wait * 1000;
+	let last = known;
+	for (;;) {
+		const remaining = deadline - Date.now();
+		if (last && remaining <= 0) return result(last);
+		const read = fluxRequest(context, {
+			method: 'GET',
+			path,
+			itemIndex,
+			retry: false,
+			timeoutMs: Math.max(remaining, 1),
+		});
+		// with a status already known, a failed read returns it rather than an error
+		const status = last ? await read.catch(() => undefined) : await read;
+		if (status === undefined) return result(last as IDataObject);
+		if (!hasState(status)) {
+			if (last) return result(last);
+			throw missingState();
+		}
+		last = status;
+		const pause = Math.min(POLL_INTERVAL_SECONDS * 1000, deadline - Date.now() - LAST_READ_MS);
+		if (isSettled(status) || pause <= 0) return result(status);
+		await sleep(pause);
+	}
+}
+
+function uploadStatusPath(apiPrefix: string, collection: string, uploadId: string): string {
+	return `${buildRecordPath(apiPrefix, collection)}/_uploads/${encodeURIComponent(uploadId)}`;
+}
+
+/** Sends one file to the storage origin a grant names, with the grant's token. */
+async function sendFile(
+	context: IExecuteFunctions,
+	grantBody: IDataObject,
+	file: { name: string; mimeType: string; data: Buffer },
+	itemIndex: number,
+): Promise<void> {
+	const grant = readUploadGrant(grantBody);
+	if (typeof grant === 'string') {
+		throw new NodeOperationError(context.getNode(), grant, { itemIndex });
+	}
+	const boundary = `----foxnose${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+	// Not httpRequestWithAuthentication: the FoxNose credential is never sent to the
+	// storage origin, only the one-time token of this grant.
+	const response = (await context.helpers.httpRequest({
+		method: 'POST',
+		url: `${grant.origin}/base/`,
+		qs: { jsonerrors: 1 },
+		headers: {
+			Authorization: `Bearer ${grant.authToken}`,
+			'Content-Type': `multipart/form-data; boundary=${boundary}`,
+			Accept: 'application/json',
+		},
+		body: buildUploadBody(grant, file, boundary),
+		returnFullResponse: true,
+		ignoreHttpStatusErrors: true,
+		disableFollowRedirect: true,
+		timeout: UPLOAD_TIMEOUT_MS,
+	})) as { statusCode: number; body: unknown };
+	if (response.statusCode >= 200 && response.statusCode < 300 && uploadedFileId(response.body)) {
+		return;
+	}
+	const reason = uploadErrorText(response.body);
+	throw new NodeApiError(
+		context.getNode(),
+		{ message: reason ?? `HTTP ${response.statusCode}` },
+		{
+			message: reason ? `The file upload was refused: ${reason}` : 'The file upload failed',
+			description:
+				'Nothing was stored. Check the file size and type against what the collection accepts, then run the node again.',
+			httpCode: String(response.statusCode),
+			itemIndex,
+		},
+	);
+}
+
 export class FoxNose implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'FoxNose',
@@ -98,7 +228,7 @@ export class FoxNose implements INodeType {
 		version: 1,
 		subtitle: '={{ $parameter["operation"] + ": " + $parameter["resource"] }}',
 		description:
-			'Search, read and write records in FoxNose, and read uploaded files with the verdict of their checks',
+			'Search, read and write records in FoxNose, upload files to be checked, and read them with the verdict of their checks',
 		defaults: { name: 'FoxNose' },
 		usableAsTool: true,
 		inputs: [NodeConnectionTypes.Main],
@@ -156,6 +286,26 @@ export class FoxNose implements INodeType {
 				filter?: string,
 			): Promise<INodeListSearchResult> {
 				return await listCollections(this, (collection) => collection.isFiles, filter);
+			},
+			async searchUploadableCollections(
+				this: ILoadOptionsFunctions,
+				filter?: string,
+			): Promise<INodeListSearchResult> {
+				return await listCollections(
+					this,
+					(collection) => collection.canUpload && collection.writeMethods.includes('create'),
+					filter,
+				);
+			},
+			async searchLinkableCollections(
+				this: ILoadOptionsFunctions,
+				filter?: string,
+			): Promise<INodeListSearchResult> {
+				return await listCollections(
+					this,
+					(collection) => collection.canLink && collection.writeMethods.includes('create'),
+					filter,
+				);
 			},
 		},
 	};
@@ -322,6 +472,93 @@ export class FoxNose implements INodeType {
 						);
 					}
 					output.push(buildFileOutput(record, options.includeRecord === true));
+				} else if (resource === 'file' && operation === 'upload') {
+					const options = this.getNodeParameter('uploadOptions', i, {}) as IDataObject;
+					const field = (this.getNodeParameter('binaryPropertyName', i, 'data') as string).trim();
+					const binary = this.helpers.assertBinaryData(i, field);
+					const data = await this.helpers.getBinaryDataBuffer(i, field);
+					if (data.length > MAX_FILE_BYTES) {
+						// before the grant, so a file FoxNose would refuse starts no upload
+						throw new NodeOperationError(
+							this.getNode(),
+							'The file is larger than 50 MiB, the most FoxNose accepts',
+							{ itemIndex: i },
+						);
+					}
+					const name =
+						typeof options.fileName === 'string' && options.fileName.trim() !== ''
+							? options.fileName.trim()
+							: (binary.fileName ?? 'file');
+					const grantBody = await fluxRequest(this, {
+						method: 'POST',
+						path: buildRecordPath(connection.apiPrefix, collection, {
+							suffix: '_upload-signature',
+						}),
+						itemIndex: i,
+					});
+					await sendFile(this, grantBody, { name, mimeType: binary.mimeType, data }, i);
+					const uploadId = grantBody.upload_id as string;
+					const wait = waitSeconds(options.waitSeconds);
+					const status =
+						wait > 0
+							? await readUploadStatus(
+									this,
+									uploadStatusPath(connection.apiPrefix, collection, uploadId),
+									uploadId,
+									wait,
+									i,
+									{ state: 'processing' },
+								)
+							: { upload_id: uploadId, state: 'processing' };
+					output.push({ ...status, file_name: safeFileName(name) });
+				} else if (resource === 'file' && operation === 'getUploadStatus') {
+					const options = this.getNodeParameter('statusOptions', i, {}) as IDataObject;
+					const uploadId = String(this.getNodeParameter('uploadId', i) ?? '').trim();
+					if (uploadId === '') {
+						throw new NodeOperationError(this.getNode(), 'The upload ID is empty', {
+							itemIndex: i,
+						});
+					}
+					output.push(
+						await readUploadStatus(
+							this,
+							uploadStatusPath(connection.apiPrefix, collection, uploadId),
+							uploadId,
+							waitSeconds(options.waitSeconds),
+							i,
+						),
+					);
+				} else if (resource === 'file' && operation === 'createUploadLink') {
+					const options = this.getNodeParameter('linkOptions', i, {}) as IDataObject;
+					const body: IDataObject = {};
+					if (options.maxFiles !== undefined) {
+						const maxFiles = Number(options.maxFiles);
+						if (!Number.isInteger(maxFiles) || maxFiles < 1) {
+							throw new NodeOperationError(
+								this.getNode(),
+								'Max Files must be a whole number of at least 1',
+								{
+									itemIndex: i,
+								},
+							);
+						}
+						body.max_files = maxFiles;
+					}
+					const kinds = linkKinds(options.allowedKinds);
+					if (typeof kinds === 'string') {
+						throw new NodeOperationError(this.getNode(), kinds, { itemIndex: i });
+					}
+					if (kinds.length > 0) body.allowed_kinds = kinds;
+					output.push(
+						await fluxRequest(this, {
+							method: 'POST',
+							path: buildRecordPath(connection.apiPrefix, collection, {
+								suffix: '_upload-link',
+							}),
+							body,
+							itemIndex: i,
+						}),
+					);
 				} else {
 					throw new NodeOperationError(
 						this.getNode(),

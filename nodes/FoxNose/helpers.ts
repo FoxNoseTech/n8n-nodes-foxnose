@@ -365,6 +365,13 @@ export function mapFluxError(
 			if (code === 'resource_not_found') {
 				return { message: withApi('Record not found'), description: detail };
 			}
+			if (code === 'owner_not_found') {
+				return {
+					message: withApi('The parent record in the collection path was not found'),
+					description:
+						'Check the parent record key in the collection path, and that the key can read the parent collection.',
+				};
+			}
 			if (code === 'route_not_found') {
 				return {
 					message: withApi('Collection path not found in this Flux API'),
@@ -435,6 +442,10 @@ export interface CollectionRoute {
 	description: string;
 	writeMethods: string[];
 	isFiles: boolean;
+	/** `_upload-signature` is listed: files can be uploaded through the API. */
+	canUpload: boolean;
+	/** `_upload-link` is listed: upload links can be created (strict-reference only). */
+	canLink: boolean;
 	nested: boolean;
 }
 
@@ -456,6 +467,8 @@ export function collectionsFromRouter(routes: RouterRoute[]): CollectionRoute[] 
 				writeMethods: Array.isArray(route.write_methods) ? [...route.write_methods] : [],
 				writeMethodsListed: Array.isArray(route.write_methods),
 				isFiles: existing?.isFiles ?? false,
+				canUpload: existing?.canUpload ?? false,
+				canLink: existing?.canLink ?? false,
 				nested: path.includes('{'),
 			});
 		}
@@ -467,6 +480,14 @@ export function collectionsFromRouter(routes: RouterRoute[]): CollectionRoute[] 
 			const path = pathOf(template, /\/_uploads\/\{[^}]*\}$/);
 			const existing = byPath.get(path);
 			if (existing) existing.isFiles = true;
+		}
+		if (route.action === 'upload_signature' || route.action === 'upload_link') {
+			const path = pathOf(template, /\/_upload-(signature|link)$/);
+			const existing = byPath.get(path);
+			if (existing) {
+				if (route.action === 'upload_signature') existing.canUpload = true;
+				else existing.canLink = true;
+			}
 		}
 		if (route.action === 'create' || route.action === 'update') {
 			const path = pathOf(template, route.action === 'update' ? /\/\{[^}]*\}\/?$/ : /\/$/);
@@ -489,6 +510,8 @@ export function collectionsFromRouter(routes: RouterRoute[]): CollectionRoute[] 
 				description: entry.description,
 				writeMethods: entry.writeMethods,
 				isFiles: entry.isFiles,
+				canUpload: entry.canUpload,
+				canLink: entry.canLink,
 				nested: entry.nested,
 			}),
 		)

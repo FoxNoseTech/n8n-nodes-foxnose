@@ -2,7 +2,7 @@
 
 This is an n8n community node. It lets you use [FoxNose](https://foxnose.net) in your n8n workflows.
 
-FoxNose is a hosted database that AI agents read from and write to. It checks what users and other agents put into it before an agent reads it. The node talks to a FoxNose **Flux API**: it searches, reads, creates and updates records, and reads files together with the result of FoxNose's file checks. It can also be used as a tool by the n8n AI Agent.
+FoxNose is a hosted database that AI agents read from and write to. It checks what users and other agents put into it before an agent reads it. The node talks to a FoxNose **Flux API**: it searches, reads, creates and updates records, and reads files together with the result of FoxNose's file checks. It also uploads files from a workflow to be checked, and creates upload links to send to people. It can also be used as a tool by the n8n AI Agent.
 
 [n8n](https://n8n.io/) is a [fair-code licensed](https://docs.n8n.io/sustainable-use-license/) workflow automation platform.
 
@@ -37,9 +37,12 @@ Filters use the [Flux filter operators](https://foxnose.net/docs/search-filterin
 
 ### File
 
-| Operation | What it does                                                                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Get**   | Reads a record from a [files collection](https://foxnose.net/docs/files) and returns the file check result next to the text FoxNose read from the file. |
+| Operation              | What it does                                                                                                                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Upload**             | Uploads a file from the item's binary data (an email attachment, a form upload, an HTTP download) into a [files collection](https://foxnose.net/docs/files). Returns the `upload_id` while FoxNose checks the file. |
+| **Get Upload Status**  | Reads the status of an upload. Once the file is checked and stored, the status carries the `record_key` of its record.                                                                                              |
+| **Get**                | Reads a record from a files collection and returns the file check result next to the text FoxNose read from the file.                                                                                               |
+| **Create Upload Link** | Creates a link where someone without a FoxNose account can upload files, for a record that owns them. Returns `upload_url`, `upload_id` and `expires_at`.                                                           |
 
 A **File → Get** item looks like this:
 
@@ -61,9 +64,34 @@ A **File → Get** item looks like this:
 
 `verdict` is `clean` or `suspicious`. `reasons` lists what the check found. Route on `verdict` before you pass `text` to a model; see [File Checks](https://foxnose.net/docs/files/checks) for what each reason means. Turn on **Include Full Record** to also get the record as the Flux API returns it.
 
+### Uploading files
+
+**Upload** takes the file from the binary field named in **Input Binary Field** (`data` by default; the n8n IMAP trigger names attachments `attachment_0`, `attachment_1` and so on). The key needs create on the API, and the collection must allow create through it. Uploads go into a files collection owned by a parent record (a strict reference), so every file belongs to one record: the collection path includes the parent's key, for example `customers/cus_8f2k1/documents`. A file over 50 MiB, the most FoxNose accepts, is refused before it is sent.
+
+Checking a file takes from seconds to minutes. The node does not hold the workflow until then:
+
+- By default **Upload** returns at once with `state: "processing"`.
+- **Wait for Check (Seconds)**, up to 60, makes **Upload** and **Get Upload Status** read the status every 5 seconds until the check ends or the time is up. Each read counts as one retrieval. The wait applies to each input item, one after another.
+- For longer checks, loop through a Wait node and **Get Upload Status**, as in [Check an email attachment](#check-an-email-attachment-before-use).
+
+The status `state` is one of:
+
+| `state`          | Meaning                                                                |
+| ---------------- | ---------------------------------------------------------------------- |
+| `processing`     | The file is being checked.                                             |
+| `ready`          | The file is stored. `record_key` is the key to pass to **File → Get**. |
+| `pending_review` | The file awaits review before it can be read.                          |
+| `rejected`       | The file was not stored. `public_reason` says why.                     |
+
+An upload link that accepts more than one file answers with `state` `processing` or `done`, and a `files` list with one status per file.
+
+### Upload links
+
+**Create Upload Link** works on the same kind of collection as **Upload**: the collection path names the record that will own the files, for example `customers/cus_8f2k1/documents`. **Max Files** sets how many files the link accepts and **Allowed File Kinds** narrows it to documents or images. Send `upload_url` to the person; read the result with **Get Upload Status** and the returned `upload_id`, on the same collection path.
+
 ### Collections
 
-Every operation asks for a **Collection**. **From List** shows the collections your Flux API exposes; Create and Update list only the collections that allow that write for your key, and File Get lists only files collections. **By Path** takes the path directly, for example `articles`. A nested collection includes the key of its parent record: `users/usr_8f2k1/memories`.
+Every operation asks for a **Collection**. **From List** shows the collections your Flux API exposes; Create, Update and Upload list only the collections that allow that write for your key, File Get and Get Upload Status list only files collections, and Create Upload Link lists only the files collections owned by a parent record. **By Path** takes the path directly, for example `articles`. A nested collection includes the key of its parent record: `users/usr_8f2k1/memories`.
 
 ## Credentials
 
@@ -106,7 +134,7 @@ The node turns FoxNose errors into readable messages, for example "This collecti
 
 ## Example workflows
 
-The [`examples`](examples) folder has three workflows to import (paste the file's content into the n8n canvas). Select your credential on each FoxNose node and change the collection paths to yours.
+The [`examples`](examples) folder has five workflows to import (paste the file's content into the n8n canvas). Select your credential on each FoxNose node and change the collection paths to yours.
 
 ### Search the help center from an AI agent
 
@@ -119,6 +147,14 @@ The [`examples`](examples) folder has three workflows to import (paste the file'
 ### Use a file's text only when its check is clean
 
 [`check-file-before-use.json`](examples/check-file-before-use.json): **File → Get** reads a file from a `documents` files collection. An If node sends a `clean` file's text on, and holds a `suspicious` file's key and reasons for review.
+
+### Check an email attachment before use
+
+[`upload-email-attachment.json`](examples/upload-email-attachment.json): an IMAP trigger, **File → Upload** of the first attachment with a 30 second wait into `mailboxes/mbx_support/attachments`, a files collection owned by the mailbox's record, and a loop of a one-minute Wait node and **File → Get Upload Status** while the state is `processing`, for at most 30 checks. Once the file is `ready`, **File → Get** reads it and an If node passes its text on only when the verdict is `clean`.
+
+### Send a customer an upload link
+
+[`send-upload-link.json`](examples/send-upload-link.json): a webhook receives a customer key and an email address, **File → Create Upload Link** creates a link for up to three documents in `customers/<customer key>/documents`, and a Send Email node sends `upload_url` with its expiry.
 
 ## Resources
 

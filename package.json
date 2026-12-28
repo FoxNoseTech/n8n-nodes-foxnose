@@ -1,7 +1,7 @@
 {
 	"name": "@foxnose/n8n-nodes-foxnose",
-	"version": "0.1.1",
-	"description": "n8n node for FoxNose, a hosted database for AI agents with built-in scam checks: search, read and write records, and read uploaded files with their check verdict.",
+	"version": "0.2.0",
+	"description": "n8n node for FoxNose, a hosted database for AI agents with built-in scam checks: search, read and write records, upload files to be checked, and read them with their check verdict.",
 	"license": "MIT",
 	"homepage": "https://foxnose.net/docs/integrations/n8n",
 	"keywords": [
