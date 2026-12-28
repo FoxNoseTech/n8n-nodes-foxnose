@@ -1,0 +1,113 @@
+{
+	"name": "FoxNose: send a customer a link to upload documents",
+	"nodes": [
+		{
+			"parameters": {
+				"httpMethod": "POST",
+				"path": "request-documents",
+				"options": {}
+			},
+			"name": "Documents Requested",
+			"type": "n8n-nodes-base.webhook",
+			"typeVersion": 2,
+			"position": [0, 0],
+			"webhookId": "00000000-0000-4000-8000-000000000157"
+		},
+		{
+			"parameters": {
+				"resource": "file",
+				"operation": "createUploadLink",
+				"collection": {
+					"__rl": true,
+					"mode": "path",
+					"value": "=customers/{{ $json.body.customer_key }}/documents"
+				},
+				"linkOptions": {
+					"maxFiles": 3,
+					"allowedKinds": ["document"]
+				}
+			},
+			"name": "Create Upload Link",
+			"type": "@foxnose/n8n-nodes-foxnose.foxNose",
+			"typeVersion": 1,
+			"position": [240, 0]
+		},
+		{
+			"parameters": {
+				"fromEmail": "support@example.com",
+				"toEmail": "={{ $('Documents Requested').item.json.body.email }}",
+				"subject": "Please upload your documents",
+				"emailFormat": "text",
+				"text": "=Hello,\n\nPlease upload up to {{ $json.max_files }} documents here:\n{{ $json.upload_url }}\n\nThe link works until {{ DateTime.fromISO($json.expires_at).toFormat('d LLLL yyyy, HH:mm') }}.\n",
+				"options": {}
+			},
+			"name": "Send Link",
+			"type": "n8n-nodes-base.emailSend",
+			"typeVersion": 2.1,
+			"position": [480, 0]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "customer_key",
+							"name": "customer_key",
+							"value": "={{ $('Documents Requested').item.json.body.customer_key }}",
+							"type": "string"
+						},
+						{
+							"id": "upload_id",
+							"name": "upload_id",
+							"value": "={{ $('Create Upload Link').item.json.upload_id }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"name": "Remember Upload",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [720, 0]
+		}
+	],
+	"connections": {
+		"Documents Requested": {
+			"main": [
+				[
+					{
+						"node": "Create Upload Link",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Create Upload Link": {
+			"main": [
+				[
+					{
+						"node": "Send Link",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Send Link": {
+			"main": [
+				[
+					{
+						"node": "Remember Upload",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	}
+}
